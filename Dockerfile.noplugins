@@ -31,7 +31,7 @@ RUN dnf -y updateinfo list --security && \
                 nginx \
                 httpd-tools \
                 wget -y && \
-    pip3 install --no-cache-dir redis kubernetes==35.0.0 && \
+    pip3 install --no-cache-dir redis kubernetes==37.0.3 && \
     wget -O /usr/local/bin/dumb-init https://github.com/Yelp/dumb-init/releases/download/v1.2.5/dumb-init_1.2.5_$(uname -m) && \
     chmod +x /usr/local/bin/dumb-init && \
     mkdir -p /oracle/instantclient /opt/oracle /home/ds /etc/nginx/includes && \
@@ -323,17 +323,17 @@ USER ds
 ENTRYPOINT ["dumb-init", "--", "example-docker-entrypoint.sh"]
 CMD ["./example"]
 
-FROM python:3.11-bookworm AS builder
-RUN pip install redis psycopg2  PyMySQL pika python-qpid-proton func_timeout requests kubernetes==35.0.0 flask
+FROM python:3.13-bookworm AS builder
+RUN pip install redis psycopg2  PyMySQL pika python-qpid-proton func_timeout requests kubernetes==37.0.3 flask
 
-FROM python:3.11-slim-bookworm AS utils
+FROM python:3.13-slim-bookworm AS utils
 ARG COMPANY_NAME=onlyoffice
 ARG TARGETARCH
 ARG DS_VERSION_HASH
 ENV DS_VERSION_HASH=$DS_VERSION_HASH
 COPY --from=ds-base /usr/local/bin/dumb-init /usr/local/bin/dumb-init
 COPY --from=ds-base /opt/oracle/instantclient_23_7 /oracle/instantclient
-COPY --from=builder /usr/local/lib/python3.11/site-packages /usr/local/lib/python3.11/site-packages
+COPY --from=builder /usr/local/lib/python3.13/site-packages /usr/local/lib/python3.13/site-packages
 RUN apt update && \
     apt-get install -y curl wget gnupg2 lsb-release jq xxd procps libaio1 unzip && \
     echo "deb http://apt.postgresql.org/pub/repos/apt/ $(lsb_release -cs)-pgdg main" > /etc/apt/sources.list.d/pgdg.list && \

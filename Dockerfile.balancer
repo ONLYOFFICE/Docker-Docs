@@ -1,4 +1,4 @@
-FROM openresty/openresty:jammy as balancer
+FROM openresty/openresty:resolute AS balancer
 
 LABEL maintainer Ascensio System SIA <support@onlyoffice.com>
 ARG DEBIAN_FRONTEND=noninteractive
@@ -10,12 +10,10 @@ RUN groupadd -g 101 ds && \
     useradd -m -r -u 101 -g ds ds
 
 RUN apt-get update -y && \
-    apt-get install python3.10 vim ca-certificates -y && \
-    apt-get install python3-pip -y && \
+    apt-get install -y python3 python3-pip vim ca-certificates wget && \
     luarocks install lua-cjson && \
     luarocks install lua-resty-redis-connector && \
-    python3 -m pip install --upgrade pip && \
-    pip install --no-cache-dir redis requests kubernetes==35.0.0 && \
+    python3 -m pip install --no-cache-dir --break-system-packages redis requests kubernetes==37.0.3 && \
     rm -rf /var/lib/apt/lists/* && \
     wget -O /usr/local/bin/dumb-init https://github.com/Yelp/dumb-init/releases/download/v1.2.5/dumb-init_1.2.5_$(uname -m) && \
     chmod +x /usr/local/bin/dumb-init && \
