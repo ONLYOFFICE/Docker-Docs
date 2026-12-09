@@ -4,6 +4,7 @@ import sched
 import time
 import re
 import os
+import sys
 from kubernetes import client, config
 
 
@@ -36,6 +37,28 @@ def set_nginx_parameter():
         logger_entrypoint_balancer.error(f'Failed when trying to set a value in the Nginx config... {msg_set_nginx_conf}\n')
     else:
         logger_entrypoint_balancer.info('Setting values in Nginx config is completed\n')
+
+
+def set_trusted_proxies():
+    path = '/etc/nginx/includes/http-trusted-proxies-env.conf'
+    rules = os.environ.get('NGINX_TRUSTED_PROXIES', '')
+    lines = []
+    for rule in rules.split(';'):
+        parts = rule.split()
+        if not parts:
+            continue
+        trust = parts[1] if len(parts) > 1 else '1'
+        if len(parts) > 2 or trust not in ('0', '1') or '"' in parts[0]:
+            logger_entrypoint_balancer.error(f"Invalid NGINX_TRUSTED_PROXIES rule: '{rule.strip()}'. Expected format: '<address|~regex> [1|0]'")
+            sys.exit(1)
+        lines.append(f'"{parts[0]}" {trust};\n')
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    if lines:
+        with open(path, 'w') as trusted_proxies_conf:
+            trusted_proxies_conf.writelines(lines)
+        logger_entrypoint_balancer.info(f'Trusted proxies rules have been written to {path}\n')
+    elif os.path.exists(path):
+        os.remove(path)
 
 
 def running_services():
@@ -78,6 +101,7 @@ def loop(forever_scheduler):
 init_logger('balancer')
 logger_entrypoint_balancer = logging.getLogger('balancer.ds')
 set_nginx_parameter()
+set_trusted_proxies()
 running_services()
 scheduler = sched.scheduler(time.time, time.sleep)
 scheduler.enter(300, 1, loop, (scheduler,))

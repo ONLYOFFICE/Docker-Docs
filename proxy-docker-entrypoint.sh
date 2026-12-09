@@ -6,6 +6,26 @@ if ! [ -d /tmp/proxy_nginx ]; then
 fi
 
 cp -r /etc/nginx/* /tmp/proxy_nginx/
+
+TRUSTED_PROXIES_CONF=/tmp/proxy_nginx/includes/http-trusted-proxies-env.conf
+rm -f "$TRUSTED_PROXIES_CONF"
+if [[ -n "$NGINX_TRUSTED_PROXIES" ]]; then
+  TRUSTED_PROXY_LINES=()
+  IFS=';' read -ra TRUSTED_PROXY_RULES <<< "$NGINX_TRUSTED_PROXIES"
+  for rule in "${TRUSTED_PROXY_RULES[@]}"; do
+    read -r tp_address tp_trust tp_extra <<< "$rule"
+    [[ -z "$tp_address" ]] && continue
+    tp_trust="${tp_trust:-1}"
+    if [[ -n "$tp_extra" || ! "$tp_trust" =~ ^[01]$ || "$tp_address" == *'"'* ]]; then
+      echo "Invalid NGINX_TRUSTED_PROXIES rule: '$rule'. Expected format: '<address|~regex> [1|0]'" >&2
+      exit 1
+    fi
+    TRUSTED_PROXY_LINES+=("\"$tp_address\" $tp_trust;")
+  done
+  if (( ${#TRUSTED_PROXY_LINES[@]} )); then
+    printf '%s\n' "${TRUSTED_PROXY_LINES[@]}" > "$TRUSTED_PROXIES_CONF"
+  fi
+fi
 sed 's|\(worker_connections\) [[:digit:]]*;|\1 '$NGINX_WORKER_CONNECTIONS';|g' -i /tmp/proxy_nginx/nginx.conf
 sed "s/\(worker_processes\).*/\1 $NGINX_WORKER_PROCESSES;/" -i /tmp/proxy_nginx/nginx.conf
 

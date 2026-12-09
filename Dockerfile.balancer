@@ -20,6 +20,7 @@ RUN apt-get update -y && \
     mkdir -p /scripts \
              /var/tmp/docs_cache \
              /etc/nginx/mnt_config \
+             /etc/nginx/includes \
              /etc/nginx/html \
              /etc/nginx/lua/resty/redis && \
     wget https://raw.githubusercontent.com/steve0511/resty-redis-cluster/e080402bb29f7ab0d00dd81f1bdfb43037bd204a/lib/resty/rediscluster.lua \

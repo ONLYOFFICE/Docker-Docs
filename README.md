@@ -149,6 +149,15 @@ Below is the complete list of parameters for `onlyoffice/docs-proxy`.
 - **INFO_ALLOWED_IP**: Defines ip addresses for accessing the info page. You can specify multiple values separated by a space.
 - **INFO_ALLOWED_USER**: Defines user name for accessing the info page. If not set to, [Nginx Basic Authentication](https://nginx.org/en/docs/http/ngx_http_auth_basic_module.html) will not be applied to access the info page.
 - **INFO_ALLOWED_PASSWORD**: Defines user password for accessing the info page. Used if `INFO_ALLOWED_USER` is set.
+- **NGINX_TRUSTED_PROXIES**: Defines additional rules for the peers whose `X-Forwarded-*` headers are trusted (see [Trusted proxies](#trusted-proxies)). Rules are separated by `;`, each rule has the format `<address> [1|0]`, where `<address>` is an exact IP address or a regular expression starting with `~`, `1` trusts the peer (default) and `0` distrusts it. Example: `~^203\.0\.113\. 1; ~^10\.0\. 0`. Also supported by the `onlyoffice/docs-balancer` image.
+
+#### Trusted proxies
+
+The proxy (`onlyoffice/docs-proxy`) accepts the `X-Forwarded-Proto`, `X-Forwarded-Host`, `X-Forwarded-Prefix`, `X-Forwarded-For` and `Cloudfront-Forwarded-Proto` headers only from trusted peers. The balancer (`onlyoffice/docs-balancer`) accepts the `X-Forwarded-Proto`, `X-Forwarded-Prefix`, `X-Forwarded-For` (passed as `X-Original-Forwarded-For`) and `Cloudfront-Forwarded-Proto` headers only from trusted peers, and always sets `X-Forwarded-Host` to `Host` and `X-Forwarded-For` to the peer address. The peer is the address of the direct TCP connection, not a header value. By default, loopback, private (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`), CGNAT (`100.64.0.0/10`) and IPv6 unique local (`fc00::/7`) addresses are trusted. For other peers, these headers are ignored: the request scheme and `Host` are used, `X-Forwarded-Prefix`, `Cloudfront-Forwarded-Proto` and `X-Original-Forwarded-For` are not passed, and `X-Forwarded-For` is set to the peer address.
+
+If a reverse proxy or a load balancer that terminates client connections reaches the containers from a public address, add it with `NGINX_TRUSTED_PROXIES`. If the containers are reachable from untrusted hosts in a private network (for example, Kubernetes nodes when a `LoadBalancer` service uses `externalTrafficPolicy: Cluster`), distrust these ranges with `0` rules.
+
+Instead of the variable, the rules can be mounted as a file to `/etc/nginx/includes/http-trusted-proxies.conf`. Each line has the format `"<address>" 1;` or `"<address>" 0;`. Rules from the variable and from the file take precedence over the default ranges. If the same address matches rules from both sources, the rule from `NGINX_TRUSTED_PROXIES` wins.
 
 Below is the complete list of parameters for `onlyoffice/docs-docservice`, `onlyoffice/docs-converter`.
 - **DB_TYPE**: The database type. Supported values are `postgres`, `mariadb` or `mysql`. Defaults to `postgres`.
