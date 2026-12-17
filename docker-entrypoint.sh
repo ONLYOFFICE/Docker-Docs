@@ -59,12 +59,38 @@ else
   REDIS_SENTINEL='[ { "host": "'${REDIS_SERVER_HOST:-localhost}'", "port": '${REDIS_SERVER_PORT:-6379}' } ],'
 fi
 
+# Redis TLS certificate verification (Standalone, Cluster, Sentinel)
+# Verification is disabled only if REDIS_TLS_VERIFY=false
+if [[ "${REDIS_TLS_VERIFY:-true}" == "false" ]]; then
+  REDIS_TLS_REJECT=', "rejectUnauthorized": false'
+  REDIS_IO_TLS='{ "rejectUnauthorized": false }'
+else
+  REDIS_TLS_REJECT=''
+  REDIS_IO_TLS='{}'
+fi
+
+# TLS for Redis Standalone (node-redis): "options.socket.tls"
+if [[ "${REDIS_SERVER_TLS_ENABLED:-false}" == "true" ]]; then
+  REDIS_SERVER_TLS=', "socket": { "tls": true'"${REDIS_TLS_REJECT}"' }'
+else
+  REDIS_SERVER_TLS=''
+fi
+
+# TLS for Redis Sentinel (ioredis):
+#   - "sentinelTLS" for connections to Sentinel nodes
+#   - "tls" + "enableTLSForSentinelMode" for connections to master/replicas
+if [[ "${REDIS_SENTINEL_TLS_ENABLED:-false}" == "true" ]]; then
+  REDIS_SENTINEL_TLS=', "sentinelTLS": '"${REDIS_IO_TLS}"', "tls": '"${REDIS_IO_TLS}"', "enableTLSForSentinelMode": true'
+else
+  REDIS_SENTINEL_TLS=''
+fi
+
 if [[ -n "$REDIS_CLUSTER_NODES" ]]; then
   # TLS for Redis Cluster (node-redis): the URL scheme of root nodes must match
   # socket.tls, and TLS for discovered nodes must be set via "defaults.socket"
   if [[ "${REDIS_CLUSTER_TLS_ENABLED:-false}" == "true" ]]; then
     REDIS_CLUSTER_SCHEME="rediss"
-    REDIS_CLUSTER_SOCKET=', "socket": { "tls": true }'
+    REDIS_CLUSTER_SOCKET=', "socket": { "tls": true'"${REDIS_TLS_REJECT}"' }'
   else
     REDIS_CLUSTER_SCHEME="redis"
     REDIS_CLUSTER_SOCKET=''
@@ -81,6 +107,86 @@ if [[ -n "$REDIS_CLUSTER_NODES" ]]; then
   REDIS_CLUSTER='"rootNodes": [ '$NODES' ], "defaults": { "username": "'${REDIS_SERVER_USER:-default}'", "password": "'$REDIS_SERVER_PWD'"'$REDIS_CLUSTER_SOCKET' }'
 else
   REDIS_CLUSTER=''
+fi
+
+# --------------------------------------------------------------------
+# PostgreSQL schema (search_path) for Docs services
+# --------------------------------------------------------------------
+if [[ "${DB_TYPE:-postgres}" == "postgres" && -n "${DB_SCHEMA}" && "${DB_SCHEMA}" != "public" ]]; then
+  if [[ ! "${DB_SCHEMA}" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
+    echo "Invalid DB_SCHEMA: must match ^[A-Za-z_][A-Za-z0-9_]*$" >&2
+    exit 2
+  fi
+  DB_PG_POOL_EXTRA_OPTIONS=',
+        "pgPoolExtraOptions": {
+          "options": "-c search_path='${DB_SCHEMA}'"
+        }'
+else
+  DB_PG_POOL_EXTRA_OPTIONS=''
+fi
+
+# --------------------------------------------------------------------
+# RabbitMQ queue type (classic | quorum)
+# Nothing is added for "classic" so that queue options from local.json keep working
+# --------------------------------------------------------------------
+case "${AMQP_QUEUE_TYPE:-classic}" in
+  classic)
+    RABBITMQ_QUEUES=''
+    ;;
+  quorum)
+    # Quorum queues do not support "x-max-priority", so "maxPriority" is reset
+    # "queuepubsub" stays classic as quorum queues cannot be exclusive
+    QQ_OPTS='"durable": true, "arguments": { "x-queue-type": "quorum" }'
+    RABBITMQ_QUEUES=',
+    "queueconverttask": { "options": { '"${QQ_OPTS}"', "maxPriority": null } },
+    "queueconvertresponse": { "options": { '"${QQ_OPTS}"' } },
+    "queueconvertdead": { "options": { '"${QQ_OPTS}"' } },
+    "queuedelayed": { "options": { '"${QQ_OPTS}"' } }'
+    ;;
+  *)
+    echo "Invalid AMQP_QUEUE_TYPE: ${AMQP_QUEUE_TYPE} (use: classic|quorum)" >&2
+    exit 2
+    ;;
+esac
+
+# --------------------------------------------------------------------
+# IP filter rules (services.CoAuthoring.ipfilter.rules)
+# Format: "<allowed|deny> <address>; <allowed|deny> <address>; ..."
+# Example: IP_FILTER_RULES='allowed my.example.com; deny *'
+# --------------------------------------------------------------------
+IP_FILTER=''
+if [[ -n "${IP_FILTER_RULES}" ]]; then
+  IP_FILTER_RULES_ARRAY=()
+  IFS=';' read -ra IP_FILTER_RULES_ALL <<< "${IP_FILTER_RULES//[$'\r\n']/;}"
+  for rule in "${IP_FILTER_RULES_ALL[@]}"; do
+    read -r action address extra <<< "${rule}"
+    [[ -z "${action}" ]] && continue
+    if [[ -z "${address}" || -n "${extra}" || "${address}" == *[\"\\]* ]]; then
+      echo "Invalid IP_FILTER_RULES rule: '${rule}' (use: allowed <address> | deny <address>)" >&2
+      exit 2
+    fi
+    case "${action}" in
+      allowed) allowed=true ;;
+      deny) allowed=false ;;
+      *)
+        echo "Invalid IP_FILTER_RULES action: '${action}' (use: allowed | deny)" >&2
+        exit 2
+        ;;
+    esac
+    IP_FILTER_RULES_ARRAY+=("{ \"address\": \"${address}\", \"allowed\": ${allowed} }")
+  done
+  if [[ ${#IP_FILTER_RULES_ARRAY[@]} -eq 0 ]]; then
+    echo "Invalid IP_FILTER_RULES: no rules found (use: allowed <address> | deny <address>)" >&2
+    exit 2
+  fi
+  OLD_IFS="$IFS"
+  IFS=","
+  RULES="${IP_FILTER_RULES_ARRAY[*]}"
+  IFS="$OLD_IFS"
+  IP_FILTER=',
+      "ipfilter": {
+        "rules": [ '"${RULES}"' ]
+      }'
 fi
 
 # --------------------------------------------------------------------
@@ -104,7 +210,7 @@ export NODE_CONFIG='{
         "dbPort": '${DB_PORT:-5432}',
         "dbUser": "'${DB_USER:=onlyoffice}'",
         "dbName": "'${DB_NAME:-${DB_USER}}'",
-        "dbPass": "'${DB_PWD:-onlyoffice}'"
+        "dbPass": "'${DB_PWD:-onlyoffice}'"'"${DB_PG_POOL_EXTRA_OPTIONS}"'
       },
       "redis": {
         "name": "'${REDIS_CONNECTOR_NAME:-redis}'",
@@ -113,16 +219,17 @@ export NODE_CONFIG='{
         "options": {
           "user": "'${REDIS_SERVER_USER:-default}'",
           "password": "'${REDIS_SERVER_PWD}'",
-          "db": "'${REDIS_SERVER_DB_NUM:-0}'"
+          "db": "'${REDIS_SERVER_DB_NUM:-0}'"'${REDIS_SERVER_TLS}'
         },
         "optionsCluster": { '${REDIS_CLUSTER}' },
         "iooptions": {
           "sentinels": '${REDIS_SENTINEL}'
           "name": "'${REDIS_SENTINEL_GROUP_NAME:-mymaster}'",
+          "sentinelUsername": "'${REDIS_SENTINEL_USERNAME}'",
           "sentinelPassword": "'${REDIS_SENTINEL_PWD}'",
           "username": "'${REDIS_SERVER_USER:-default}'",
           "password": "'${REDIS_SERVER_PWD}'",
-          "db": "'${REDIS_SERVER_DB_NUM:-0}'"
+          "db": "'${REDIS_SERVER_DB_NUM:-0}'"'${REDIS_SENTINEL_TLS}'
         }
       },
       "token": {
@@ -149,9 +256,6 @@ export NODE_CONFIG='{
         "outbox": {
           "string": "'${JWT_SECRET_OUTBOX:-${JWT_SECRET}}'"
         },
-        "browser": {
-          "string": "'${JWT_SECRET}'"
-        },
         "session": {
           "string": "'${JWT_SECRET}'"
         }
@@ -161,7 +265,7 @@ export NODE_CONFIG='{
         "allowMetaIPAddress": '${ALLOW_META_IP_ADDRESS:-false}',
         "allowIPAddressList": '${ALLOW_IP_ADDRESS_LIST:-[]}',
         "denyIPAddressList": '${DENY_IP_ADDRESS_LIST:-[]}'
-      }
+      }'"${IP_FILTER}"'
     }
   },
   "queue": {
@@ -177,7 +281,7 @@ export NODE_CONFIG='{
     }
   },
   "rabbitmq": {
-    "url": "'${AMQP_URI:-${AMQP_PROTO:-amqp}://${AMQP_USER}:${AMQP_PWD}@${AMQP_HOST}:${AMQP_PORT}${AMQP_VHOST:-/}}'"
+    "url": "'${AMQP_URI:-${AMQP_PROTO:-amqp}://${AMQP_USER}:${AMQP_PWD}@${AMQP_HOST}:${AMQP_PORT}${AMQP_VHOST:-/}}'"'"${RABBITMQ_QUEUES}"'
   },
   "wopi": {
     "enable": '${WOPI_ENABLED:-false}',

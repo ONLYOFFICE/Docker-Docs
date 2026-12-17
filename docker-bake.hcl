@@ -43,10 +43,6 @@ variable "PLATFORM" {
     default = ""
 }
 
-variable "EXAMPLE_BRANCH" {
-    default = "master"
-}
-
 group "apps" {
     targets = ["proxy", "converter", "docservice", "example"]
 }
@@ -59,7 +55,9 @@ target "example" {
     platforms = ["${PLATFORM}"]
     args = {
         "PRODUCT_EDITION": "${PRODUCT_EDITION}"
-        "EXAMPLE_BRANCH": "${EXAMPLE_BRANCH}"
+        "DS_VERSION_HASH": "${DS_VERSION_HASH}"
+        "PRODUCT_BASEURL": "${PRODUCT_BASEURL}"
+        "RELEASE_VERSION": "${RELEASE_VERSION}"
     }
 }
 
@@ -154,4 +152,5 @@ target "balancer" {
                                           "${REGISTRY}/docs-balancer:${TAG}" ]
     platforms = ["${PLATFORM}"]
 }
+
 

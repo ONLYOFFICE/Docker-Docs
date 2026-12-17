@@ -83,6 +83,28 @@ function _M.balance_ep()
        end
      end
 
+     -- ver not found in live or reserved tables: fall back only to live endpoints
+     -- with the same product version (only the hash part differs, e.g. Adminpanel
+     -- client or regenerated DS_VERSION_HASH). Never mix different product versions:
+     -- static is served with "Cache-Control: immutable" and would poison caches.
+     if next(reserved_addresses) == nil then
+       local req_base = ver:match("^([%d%.]+)%-")
+       if req_base then
+         for _, entry in ipairs(decoded_data) do
+           if type(entry.ver) == "string" and entry.ver:match("^([%d%.]+)%-") == req_base then
+             table.insert(reserved_addresses, entry.address .. ":" .. entry.port)
+           end
+         end
+       end
+       if next(reserved_addresses) == nil then
+         ngx.log(ngx.ERR, "No endpoint found for ver: ", ver)
+         return ngx.exit(ngx.HTTP_SERVICE_UNAVAILABLE)
+       end
+       if log_level == "DEBUG" then
+         print(string.format("DEBUG: VER %s not found, fallback to live endpoints with base version %s", ver, req_base))
+       end
+     end
+
      local idx = rr_reserved_dict:get("last_used_index") or 1
      local max_index = #reserved_addresses
 
@@ -125,7 +147,7 @@ function _M.balance_ep()
                                                                                   
      local ok, err = ngx_balancer.set_current_peer(random_endpoint)                           
      if not ok then                                                                     
-      ngx.log(ngx.ERR, "error while setting current upstream peer ", peer,                       
+      ngx.log(ngx.ERR, "error while setting current upstream peer ", random_endpoint,                       
             ": ", err)                                                                          
      end
    end

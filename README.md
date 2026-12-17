@@ -149,14 +149,24 @@ Below is the complete list of parameters for `onlyoffice/docs-proxy`.
 - **INFO_ALLOWED_IP**: Defines ip addresses for accessing the info page. You can specify multiple values separated by a space.
 - **INFO_ALLOWED_USER**: Defines user name for accessing the info page. If not set to, [Nginx Basic Authentication](https://nginx.org/en/docs/http/ngx_http_auth_basic_module.html) will not be applied to access the info page.
 - **INFO_ALLOWED_PASSWORD**: Defines user password for accessing the info page. Used if `INFO_ALLOWED_USER` is set.
+- **NGINX_TRUSTED_PROXIES**: Defines additional rules for the peers whose `X-Forwarded-*` headers are trusted (see [Trusted proxies](#trusted-proxies)). Rules are separated by `;`, each rule has the format `<address> [1|0]`, where `<address>` is an exact IP address or a regular expression starting with `~`, `1` trusts the peer (default) and `0` distrusts it. Example: `~^203\.0\.113\. 1; ~^10\.0\. 0`. Also supported by the `onlyoffice/docs-balancer` image.
+
+#### Trusted proxies
+
+The proxy (`onlyoffice/docs-proxy`) accepts the `X-Forwarded-Proto`, `X-Forwarded-Host`, `X-Forwarded-Prefix`, `X-Forwarded-For` and `Cloudfront-Forwarded-Proto` headers only from trusted peers. The balancer (`onlyoffice/docs-balancer`) accepts the `X-Forwarded-Proto`, `X-Forwarded-Prefix`, `X-Forwarded-For` (passed as `X-Original-Forwarded-For`) and `Cloudfront-Forwarded-Proto` headers only from trusted peers, and always sets `X-Forwarded-Host` to `Host` and `X-Forwarded-For` to the peer address. The peer is the address of the direct TCP connection, not a header value. By default, loopback, private (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`), CGNAT (`100.64.0.0/10`) and IPv6 unique local (`fc00::/7`) addresses are trusted. For other peers, these headers are ignored: the request scheme and `Host` are used, `X-Forwarded-Prefix`, `Cloudfront-Forwarded-Proto` and `X-Original-Forwarded-For` are not passed, and `X-Forwarded-For` is set to the peer address.
+
+If a reverse proxy or a load balancer that terminates client connections reaches the containers from a public address, add it with `NGINX_TRUSTED_PROXIES`. If the containers are reachable from untrusted hosts in a private network (for example, Kubernetes nodes when a `LoadBalancer` service uses `externalTrafficPolicy: Cluster`), distrust these ranges with `0` rules.
+
+Instead of the variable, the rules can be mounted as a file to `/etc/nginx/includes/http-trusted-proxies.conf`. Each line has the format `"<address>" 1;` or `"<address>" 0;`. Rules from the variable and from the file take precedence over the default ranges. If the same address matches rules from both sources, the rule from `NGINX_TRUSTED_PROXIES` wins.
 
 Below is the complete list of parameters for `onlyoffice/docs-docservice`, `onlyoffice/docs-converter`.
 - **DB_TYPE**: The database type. Supported values are `postgres`, `mariadb` or `mysql`. Defaults to `postgres`.
-- **DB_HOST**: The IP address or the name of the host where the PostgreSQL server is running.
-- **DB_PORT**: The PostgreSQL server port number. Default to `5432`.
-- **DB_NAME**: The name of a PostgreSQL database to be created on the image startup.
-- **DB_USER**: The new user name with superuser permissions for the PostgreSQL account.
-- **DB_PWD**: The password set for the PostgreSQL account.
+- **DB_HOST**: The IP address or the name of the host where the database server is running.
+- **DB_PORT**: The database server port number. Default to `5432`.
+- **DB_NAME**: The name of a database to use. Should be existing on startup.
+- **DB_USER**: The new user name with superuser permissions for the database account.
+- **DB_PWD**: The password set for the database account.
+- **DB_SCHEMA**: Database schema name. The name must be in lowercase. Should be existing on startup.
 - **AMQP_TYPE**: Defines the message broker type. Defaults to `rabbitmq`. Possible values are `rabbitmq` or `activemq`.
 - **AMQP_PROTO**: The protocol for the connection to AMQP server. Default to `amqp`. Possible values are `amqp`, `amqps`.
 - **AMQP_USER**: The username for the AMQP server account.
@@ -164,17 +174,22 @@ Below is the complete list of parameters for `onlyoffice/docs-docservice`, `only
 - **AMQP_HOST**: The IP address or the name of the host where the AMQP server is running.
 - **AMQP_PORT**: The port for the connection to AMQP server. Default to `5672`.
 - **AMQP_VHOST**: The virtual host for the connection to AMQP server. Default to `/`.
+- **AMQP_QUEUE_TYPE**: Defines the type of RabbitMQ queues used by Docs. Default to `classic`. Possible values are `classic` or `quorum`. `quorum` requires a RabbitMQ cluster and replicates queues across its nodes. Not used if `AMQP_TYPE` is set to `activemq`.
 - **REDIS_CONNECTOR_NAME**: Defines which connector to use to connect to Redis. Default to `redis`. If you need to connect to Redis Sentinel, set the value `ioredis`.
 - **REDIS_SERVER_HOST**: The IP address or the name of the host where the Redis server is running.
 - **REDIS_SERVER_PORT**:  The Redis server port number. Default to `6379`.
 - **REDIS_SERVER_USER**: The Redis user name.
 - **REDIS_SERVER_PWD**: The password set for the Redis account.
 - **REDIS_SERVER_DB_NUM**: Number of the redis logical database to be [selected](https://redis.io/commands/select/). Default to `0`.
+- **REDIS_SERVER_TLS_ENABLED**: Enables TLS for the connection to Redis Standalone (`socket.tls`). Not used if `REDIS_CLUSTER_NODES` is set or `REDIS_CONNECTOR_NAME` is set to `ioredis`. Defaults to `false`.
 - **REDIS_SENTINEL_NODES**: List of Redis Sentinel Nodes. There is no need to specify every node, 3 should be enough. You can specify multiple values separated by a space. It must be specified in the `host:port` format.
 - **REDIS_SENTINEL_GROUP_NAME**: Name of a group of Redis instances composed of a master and one or more slaves. Default to `mymaster`.
+- **REDIS_SENTINEL_USERNAME**: The user name for the Redis Sentinel nodes ([ACL](https://redis.io/docs/management/security/acl/), Redis 6.2+). Used if `REDIS_CONNECTOR_NAME` is set to `ioredis`. Default to empty.
 - **REDIS_SENTINEL_PWD**: The password set for the Redis Sentinel nodes. Default to empty.
+- **REDIS_SENTINEL_TLS_ENABLED**: Enables TLS for the connection to Redis Sentinel nodes and to the master/replicas discovered via Sentinel. Used if `REDIS_CONNECTOR_NAME` is set to `ioredis`. Defaults to `false`.
 - **REDIS_CLUSTER_NODES**: List of nodes in the Redis cluster. There is no need to specify every node in the cluster, 3 should be enough. You can specify multiple values separated by a space. It must be specified in the `host:port` format.
 - **REDIS_CLUSTER_TLS_ENABLED**: Enables TLS for the connection to the Redis cluster (`rediss://` scheme for root nodes and `socket.tls` for all cluster nodes). Used if `REDIS_CLUSTER_NODES` is set. Defaults to `false`.
+- **REDIS_TLS_VERIFY**: Defines whether the Redis server TLS certificate is verified. Applies to Redis Standalone, Redis Cluster and Redis Sentinel if TLS is enabled. Defaults to `true`.
 - **JWT_ENABLED**: Specifies the enabling the JSON Web Token validation by the ONLYOFFICE Docs. Common for inbox and outbox requests. Defaults to `true`.
 - **JWT_ENABLED_INBOX**: Specifies the enabling the JSON Web Token validation by the ONLYOFFICE Docs only for inbox requests. Default, the value of the variable `JWT_ENABLED` is used.
 - **JWT_ENABLED_OUTBOX**: Specifies the enabling the JSON Web Token validation by the ONLYOFFICE Docs only for outbox requests. Default, the value of the variable `JWT_ENABLED` is used.
@@ -196,6 +211,7 @@ Below is the complete list of parameters for `onlyoffice/docs-docservice`, `only
 - **ALLOW_META_IP_ADDRESS**: Defines if it is allowed to connect meta address or not. Defaults to `false`.
 - **ALLOW_IP_ADDRESS_LIST**: Defines the list of IP addresses allowed to connect. This values are preferred than denyAddressList. Defaults to `[]`.
 - **DENY_IP_ADDRESS_LIST**: Defines the list of IP addresses deny to connect. Defaults to `[]`.
+- **IP_FILTER_RULES**: Defines the IP filter rules (`services.CoAuthoring.ipfilter.rules`). Rules are separated by `;`, each rule has the format `allowed <address>` or `deny <address>`, where `<address>` is an IP address, a domain name or `*`. Rules are applied in the specified order. Example: `allowed my.example.com; allowed 192.168.1.1; deny *`. If not set, the default rule `allowed *` is used.
 
 Below is the complete list of parameters for `onlyoffice/docs-example`.
 - **DS_URL**: Specifies ONLYOFFICE Docs server address. Defaults to `/`. You have specyfing this field to correct work ONLYOFFICE Docs Example. Example `http://onlyoffice-docs-address/`.

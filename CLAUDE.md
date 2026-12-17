@@ -4,7 +4,7 @@ ONLYOFFICE Docker-Docs — containerized ONLYOFFICE Docs with decoupled services
 
 ## Tech Stack
 
-Docker, Docker Compose, Docker BuildX, Bash, Python 3.11, Lua (OpenResty), Nginx, PostgreSQL/MySQL/MariaDB, Redis, RabbitMQ/ActiveMQ
+Docker, Docker Compose, Docker BuildX, Bash, Python 3.13 (utils), 3.14 (docs on Fedora 44, balancer on Ubuntu 26.04), Lua (OpenResty), Nginx, PostgreSQL/MySQL/MariaDB, Redis, RabbitMQ/ActiveMQ
 
 ## Project Structure
 

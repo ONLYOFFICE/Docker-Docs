@@ -36,7 +36,6 @@ build_fonts() {
   chmod 755 "$WORK_DIR/sdkjs/common"
   chmod 755 "$WORK_DIR/sdkjs/common/Images"
   chmod 755 "$WORK_DIR/sdkjs/slide/themes"
-  chmod 755 "$WORK_DIR/server/FileConverter/bin"
   /usr/local/bin/documentserver-generate-allfonts true true
   mkdir -p "$buffer_dir/bin"
   cp -ra "$WORK_DIR/sdkjs/common/Images/" "$buffer_dir/"
@@ -59,13 +58,14 @@ build_plugins() {
   cleanup_dir "$buffer_dir"
   chmod 755 "$WORK_DIR/sdkjs-plugins"
   if [[ -n "$PLUGINS_LIST_DEFAULT" ]]; then
+    find "$WORK_DIR/sdkjs-plugins" -mindepth 1 -maxdepth 1 -type d -name '{*' -exec chmod -R u+w -- {} +
     find "$WORK_DIR/sdkjs-plugins" -mindepth 1 -maxdepth 1 -name '{*' -exec rm -rf -- {} +
   fi
   if [[ "${PLUGINS_MARKET_DISABLED}" == "true" ]]; then
     chmod 755 -R "$WORK_DIR/sdkjs-plugins/marketplace"
     rm -rf "$WORK_DIR/sdkjs-plugins/marketplace"
   fi
-  /usr/local/bin/documentserver-pluginsmanager -r false -k true --update=\"/var/www/$COMPANY_NAME/documentserver/sdkjs-plugins/plugin-list-default.json\"
+  /usr/local/bin/documentserver-pluginsmanager -r false --update=\"/var/www/$COMPANY_NAME/documentserver/sdkjs-plugins/plugin-list-default.json\"
   mkdir -p "$buffer_dir"
   cp -ra "$WORK_DIR/sdkjs-plugins" "$buffer_dir/"
   echo -e "\e[0;32m Changed files have been added successfully \e[0m"
