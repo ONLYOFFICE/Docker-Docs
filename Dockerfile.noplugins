@@ -35,9 +35,12 @@ RUN dnf -y updateinfo list --security && \
     wget -O /usr/local/bin/dumb-init https://github.com/Yelp/dumb-init/releases/download/v1.2.5/dumb-init_1.2.5_$(uname -m) && \
     chmod +x /usr/local/bin/dumb-init && \
     mkdir -p /oracle/instantclient /opt/oracle /home/ds /etc/nginx/includes && \
-    wget -O /oracle/basic.zip https://download.oracle.com/otn_software/linux/instantclient/2370000/instantclient-basic-linux.x64-23.7.0.25.01.zip && \
+    ORACLE_ARCH=$(uname -m | sed 's/x86_64/x64/; s/aarch64/arm64/') && \
+    wget -O /oracle/basic.zip https://download.oracle.com/otn_software/linux/instantclient/2370000/instantclient-basic-linux.${ORACLE_ARCH}-23.7.0.25.01.zip && \
     unzip /oracle/basic.zip -d /oracle/instantclient && \
     mv /oracle/instantclient/instantclient_23_7 /opt/oracle/instantclient_23_7 && \
+    echo /opt/oracle/instantclient_23_7 > /etc/ld.so.conf.d/oracle-instantclient.conf && \
+    ldconfig && \
     rm -rf /oracle && \
     groupadd --system --gid 101 ds && \
     useradd --system -g ds --no-create-home --shell /sbin/nologin --uid 101 ds && \
@@ -349,7 +352,8 @@ RUN apt update && \
     chmod +x ./kubectl && \
     mv ./kubectl /usr/local/bin/kubectl && \
     mkdir /oracle/sqlplus /dameng /scripts && \
-    wget -O /oracle/sqlplus/sqlplus.zip https://download.oracle.com/otn_software/linux/instantclient/2370000/instantclient-sqlplus-linux.x64-23.7.0.25.01.zip && \
+    ORACLE_ARCH=$(uname -m | sed 's/x86_64/x64/; s/aarch64/arm64/') && \
+    wget -O /oracle/sqlplus/sqlplus.zip https://download.oracle.com/otn_software/linux/instantclient/2370000/instantclient-sqlplus-linux.${ORACLE_ARCH}-23.7.0.25.01.zip && \
     unzip -o /oracle/sqlplus/sqlplus.zip -d /oracle/sqlplus && \
     mv /oracle/sqlplus/instantclient_23_7/* /oracle/instantclient/ && \
     rm -rf /oracle/sqlplus && \
