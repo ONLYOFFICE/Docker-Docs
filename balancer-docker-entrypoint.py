@@ -39,6 +39,23 @@ def set_nginx_parameter():
         logger_entrypoint_balancer.info('Setting values in Nginx config is completed\n')
 
 
+def set_client_max_body_size():
+    client_max_body_size = os.environ.get('BALANCER_CLIENT_MAX_BODY_SIZE')
+    if not client_max_body_size:
+        return
+    path = '/etc/nginx/conf.d/balancer-server.conf'
+    try:
+        with open(path, "r") as server_conf_read:
+            server_config = server_conf_read.read()
+        server_config = re.sub(r"client_max_body_size.*", f'client_max_body_size {client_max_body_size};', server_config)
+        with open(path, "w") as server_conf_write:
+            server_conf_write.write(server_config)
+    except Exception as msg_set_body_size:
+        logger_entrypoint_balancer.error(f'Failed when trying to set client_max_body_size in the Nginx config... {msg_set_body_size}\n')
+    else:
+        logger_entrypoint_balancer.info(f'client_max_body_size is set to {client_max_body_size}\n')
+
+
 def set_trusted_proxies():
     path = '/etc/nginx/includes/http-trusted-proxies-env.conf'
     rules = os.environ.get('NGINX_TRUSTED_PROXIES', '')
@@ -101,6 +118,7 @@ def loop(forever_scheduler):
 init_logger('balancer')
 logger_entrypoint_balancer = logging.getLogger('balancer.ds')
 set_nginx_parameter()
+set_client_max_body_size()
 set_trusted_proxies()
 running_services()
 scheduler = sched.scheduler(time.time, time.sleep)
