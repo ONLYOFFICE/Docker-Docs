@@ -98,13 +98,14 @@ jobs:
           username: ${{ secrets.DOCKER_HUB_USERNAME }}
           password: ${{ secrets.DOCKER_HUB_ACCESS_TOKEN }}
 
-      # Before any release tag is pushed: a missing image or platform must not
-      # leave the release half published
+      # Before any release tag is pushed: a missing image or platform, or a taken
+      # release tag must not leave the release half published
       - name: Check source images
         env:
           SOURCE_TAG: ${{ inputs.tag }}
           IMAGES: ${{ steps.set.outputs.images }}
-        run: bash .github/scripts/check-images.sh "${SOURCE_TAG}" "${IMAGES}"
+          RELEASE_TAG: ${{ steps.set.outputs.version }}-${{ inputs.release_number }}
+        run: bash .github/scripts/check-images.sh "${SOURCE_TAG}" "${IMAGES}" "${RELEASE_TAG}"
 
   release:
     name: "Release image: ${{ matrix.image.repo }}"

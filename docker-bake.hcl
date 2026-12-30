@@ -41,6 +41,7 @@ variable "PLATFORM" {
 
 # The package base URL is a secret read from the PRODUCT_BASEURL environment variable,
 # so it is not recorded in the provenance. The public URL is used when it is empty.
+# A secret is not a part of the cache key: build with --no-cache after changing only the URL.
 variable "PACKAGE_SECRET" {
     default = ["id=product_baseurl,env=PRODUCT_BASEURL"]
 }

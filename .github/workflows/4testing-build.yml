@@ -178,11 +178,12 @@ jobs:
             | select(length > 0)
           ' metadata.json | tee "digests/${{ matrix.build.group }}-${{ matrix.platform }}.json"
 
-      # Uploaded only after a successful build: make-images skips platforms without digests
+      # Uploaded only after a successful build: make-images skips platforms without digests.
+      # The hash keeps digests of an earlier attempt out when the whole run is repeated.
       - name: Upload image digests
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: digests-${{ matrix.build.group }}-${{ matrix.platform }}
+          name: digests-${{ matrix.build.group }}-${{ matrix.platform }}-${{ needs.prepare.outputs.ds_hash }}
           path: digests
           overwrite: true
 
@@ -201,14 +202,18 @@ jobs:
       matrix:
         image: ${{ fromJSON(needs.prepare.outputs.images) }}
     env:
-      REPO: onlyoffice/4testing-${{ matrix.image.repo }}
       VERSION: ${{ needs.prepare.outputs.version }}
     steps:
+      - name: Set repository name
+        env:
+          IMAGE_REPO: ${{ matrix.image.repo }}
+        run: echo "REPO=${COMPANY_NAME}/4testing-${IMAGE_REPO}" >> "${GITHUB_ENV}"
+
       # merge-multiple keeps the layout flat for any number of artifacts
       - name: Download image digests
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          pattern: digests-${{ matrix.image.group }}-*
+          pattern: digests-${{ matrix.image.group }}-*-${{ needs.prepare.outputs.ds_hash }}
           merge-multiple: true
           path: digests
 

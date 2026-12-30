@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Print the images of the given groups as a JSON array for a job matrix.
-# The only place that lists which images each group consists of.
+# The list for the 4testing and stable workflows; build.yaml keeps its own.
 #
 # Usage: image-matrix.sh <group>...      groups: ee, de, utils, balancer
 #
