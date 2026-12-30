@@ -105,6 +105,16 @@ jobs:
             exit 1
           fi
 
+          # Tags like 10.1.0-59 go to the stage and can be released, so they must hold
+          # the same Docs version. The build number may differ. Balancer has no package.
+          if [[ "${TAG}" =~ ^[0-9]+\.[0-9]+\.[0-9]+-[0-9]+$ ]] &&
+             [[ "${ENTERPRISE}${DEVELOPER}${UTILS}" == *true* ]] &&
+             [ "${TAG%-*}" != "${VERSION%-*}" ]; then
+            echo "Tag ${TAG} does not match the package version: ${VERSION:-empty}." >&2
+            echo "Use the same x.x.x or another kind of tag (ex. 10.1.0-rc.59)" >&2
+            exit 1
+          fi
+
           PLATFORMS=()
           [ "${AMD64}" != true ] || PLATFORMS+=(amd64)
           [ "${ARM64}" != true ] || PLATFORMS+=(arm64)
