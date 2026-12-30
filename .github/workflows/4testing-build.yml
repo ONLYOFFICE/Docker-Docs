@@ -1,7 +1,7 @@
 ### This workflow builds the images and pushes them to the 4testing repositories ###
 name: 4testing multiarch-build
 run-name: >-
-  Build #${{ inputs.build }} [
+  ${{ inputs.tag }} (${{ inputs.package-url }} ${{ inputs.version || 'latest' }}) [
   ${{ inputs.amd64 && 'AMD64' || '-' }}
   ${{ inputs.arm64 && 'ARM64' || '-' }}
   ] [
@@ -14,10 +14,22 @@ run-name: >-
 on:
   workflow_dispatch:
     inputs:
-      build:
-        description: 'Build number (ex. 45)'
+      tag:
+        description: 'Image tag (ex. 10.1.0-59 or 10.1.0-rc.59)'
         type: string
         required: true
+      version:
+        description: 'Package version (ex. 10.1.0-59). Required for s3, empty for prod: the latest release'
+        type: string
+        required: false
+      package-url:
+        description: 'Get package from'
+        type: choice
+        required: true
+        default: s3
+        options:
+        - s3
+        - prod
       amd64:
         type: boolean
         description: 'Build AMD64'
@@ -58,7 +70,6 @@ jobs:
       builds: ${{ steps.matrix.outputs.builds }}
       images: ${{ steps.matrix.outputs.images }}
       platforms: ${{ steps.matrix.outputs.platforms }}
-      version: ${{ steps.matrix.outputs.version }}
       ds_hash: ${{ steps.matrix.outputs.ds_hash }}
     steps:
       - name: Checkout code
@@ -67,8 +78,9 @@ jobs:
       - name: Create build matrices
         id: matrix
         env:
-          BRANCH_NAME: ${{ github.ref_name }}
-          BUILD_NUMBER: ${{ inputs.build }}
+          TAG: ${{ inputs.tag }}
+          VERSION: ${{ inputs.version }}
+          PACKAGE_URL: ${{ inputs.package-url }}
           AMD64: ${{ inputs.amd64 }}
           ARM64: ${{ inputs.arm64 }}
           ENTERPRISE: ${{ inputs.enterprise }}
@@ -78,19 +90,18 @@ jobs:
         run: |
           set -euo pipefail
 
-          case "${BRANCH_NAME}" in
-            develop)              PRODUCT_VERSION=99.99.99 ;;
-            hotfix/v*|release/v*) PRODUCT_VERSION="${BRANCH_NAME#*/v}" ;;
-            *)
-              echo "Wrong branch: ${BRANCH_NAME}. Use develop, hotfix/v* or release/v*" >&2
-              exit 1
-              ;;
-          esac
+          # The platform suffix is added to the tag, the limit is 128 characters
+          if ! [[ "${TAG}" =~ ^[A-Za-z0-9_][A-Za-z0-9._-]{0,120}$ ]]; then
+            echo "Wrong tag: ${TAG}" >&2
+            exit 1
+          fi
 
-          # Image tag and package version at once, e.g. 10.0.5-55
-          VERSION="${PRODUCT_VERSION}-${BUILD_NUMBER}"
-          if ! [[ "${VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+-[0-9]+$ ]]; then
-            echo "Wrong version: ${VERSION}" >&2
+          if [ -n "${VERSION}" ] && ! [[ "${VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9]+)?$ ]]; then
+            echo "Wrong package version: ${VERSION}, expected x.x.x or x.x.x-<build>" >&2
+            exit 1
+          fi
+          if [ "${PACKAGE_URL}" = s3 ] && [ -z "${VERSION}" ]; then
+            echo "The package version is required for s3" >&2
             exit 1
           fi
 
@@ -126,7 +137,6 @@ jobs:
             echo "builds=${BUILDS}"
             echo "images=${IMAGES}"
             echo "platforms=$(jq -nc '$ARGS.positional' --args "${PLATFORMS[@]}")"
-            echo "version=${VERSION}"
             echo "ds_hash=${DS_HASH}"
           } | tee -a "${GITHUB_OUTPUT}"
 
@@ -156,17 +166,20 @@ jobs:
         env:
           IMAGES: ${{ matrix.build.targets }}
           PRODUCT_EDITION: ${{ matrix.build.edition }}
-          PACKAGE_VERSION: ${{ needs.prepare.outputs.version }}
+          PACKAGE_VERSION: ${{ inputs.version }}
           PREFIX_NAME: 4testing-
-          TAG: ${{ needs.prepare.outputs.version }}-${{ matrix.platform }}
+          TAG: ${{ inputs.tag }}-${{ matrix.platform }}
           PLATFORM: linux/${{ matrix.platform }}
           DS_VERSION_HASH: ${{ needs.prepare.outputs.ds_hash }}
-          PRODUCT_BASEURL: ${{ secrets.PRODUCT_BASEURL_RC }}
+          PACKAGE_URL: ${{ inputs.package-url }}
+          PRODUCT_BASEURL: ${{ inputs.package-url == 's3' && secrets.PRODUCT_BASEURL_RC || '' }}
         run: |
           set -euo pipefail
 
           # Without it the script would silently take the public package
-          : "${PRODUCT_BASEURL:?PRODUCT_BASEURL_RC secret is not set}"
+          if [ "${PACKAGE_URL}" = s3 ]; then
+            : "${PRODUCT_BASEURL:?PRODUCT_BASEURL_RC secret is not set}"
+          fi
 
           # The script is meant for secure-rebuild too: change the build command in it
           bash .github/scripts/build-image.sh
@@ -202,7 +215,7 @@ jobs:
       matrix:
         image: ${{ fromJSON(needs.prepare.outputs.images) }}
     env:
-      VERSION: ${{ needs.prepare.outputs.version }}
+      TAG: ${{ inputs.tag }}
     steps:
       - name: Set repository name
         env:
@@ -232,7 +245,6 @@ jobs:
           GROUP: ${{ matrix.image.group }}
           TARGET: ${{ matrix.image.target }}
           PLATFORMS: ${{ join(fromJSON(needs.prepare.outputs.platforms), ' ') }}
-          BRANCH_NAME: ${{ github.ref_name }}
         run: |
           set -euo pipefail
 
@@ -241,12 +253,12 @@ jobs:
           for platform in ${PLATFORMS}; do
             file="digests/${GROUP}-${platform}.json"
             if [ ! -f "${file}" ]; then
-              echo "::warning::${REPO}:${VERSION} is published without ${platform}: its build failed"
+              echo "::warning::${REPO}:${TAG} is published without ${platform}: its build failed"
               continue
             fi
             digest="$(jq -er --arg target "${TARGET}" '.[$target]' "${file}")"
             SOURCES+=("${REPO}@${digest}")
-            PLATFORM_TAGS+=("${VERSION}-${platform}")
+            PLATFORM_TAGS+=("${TAG}-${platform}")
           done
 
           if [ "${#SOURCES[@]}" -eq 0 ]; then
@@ -254,18 +266,13 @@ jobs:
             exit 1
           fi
 
-          PUSH_TAGS=(--tag "${REPO}:${VERSION}")
-          if [ "${BRANCH_NAME}" = develop ]; then
-            PUSH_TAGS+=(--tag "${REPO}:latest")
-          fi
-
           for attempt in 1 2 3 4 5 6; do
-            if docker buildx imagetools create "${PUSH_TAGS[@]}" "${SOURCES[@]}" &&
-               INDEX_DIGEST="$(docker buildx imagetools inspect "${REPO}:${VERSION}" --format '{{json .Manifest}}' | jq -r .digest)" &&
+            if docker buildx imagetools create --tag "${REPO}:${TAG}" "${SOURCES[@]}" &&
+               INDEX_DIGEST="$(docker buildx imagetools inspect "${REPO}:${TAG}" --format '{{json .Manifest}}' | jq -r .digest)" &&
                [[ "${INDEX_DIGEST}" == sha256:* ]]; then
               echo "index_digest=${INDEX_DIGEST}" >> "${GITHUB_OUTPUT}"
               echo "platform_tags=${PLATFORM_TAGS[*]}" >> "${GITHUB_OUTPUT}"
-              echo "Published ${REPO}:${VERSION} (${INDEX_DIGEST})"
+              echo "Published ${REPO}:${TAG} (${INDEX_DIGEST})"
               exit 0
             fi
             echo "Attempt ${attempt} failed" >&2

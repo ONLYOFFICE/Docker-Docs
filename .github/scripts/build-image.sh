@@ -12,7 +12,8 @@
 #   IMAGES            space-separated bake targets, e.g. "docs proxy docservice"
 #   PRODUCT_EDITION   -ee or -de, empty for example, utils and balancer;
 #                     must be set even when empty
-#   PACKAGE_VERSION   version of the .rpm package, e.g. 10.0.5-12 or 10.0.5
+#   PACKAGE_VERSION   version of the .rpm package, e.g. 10.0.5-12 or 10.0.5; empty:
+#                     the latest public one; must be set even when empty
 #   TAG               image tag
 #   PLATFORM          one platform or a comma-separated list
 #   DS_VERSION_HASH   hash in the static file URLs; must be the same for all
@@ -27,7 +28,7 @@
 
 set -euo pipefail
 
-: "${COMPANY_NAME:?}" "${IMAGES:?}" "${PRODUCT_EDITION?}" "${PACKAGE_VERSION:?}"
+: "${COMPANY_NAME:?}" "${IMAGES:?}" "${PRODUCT_EDITION?}" "${PACKAGE_VERSION?}"
 : "${TAG:?}" "${PLATFORM:?}" "${DS_VERSION_HASH:?}"
 
 export COMPANY_NAME PRODUCT_EDITION TAG PLATFORM DS_VERSION_HASH
@@ -35,7 +36,11 @@ export PREFIX_NAME="${PREFIX_NAME:-}"
 export PRODUCT_BASEURL="${PRODUCT_BASEURL:-}"
 
 # Packages in the non-public storage have the .el7 suffix, the public ones do not
-export RELEASE_VERSION="-${PACKAGE_VERSION}${PRODUCT_BASEURL:+.el7}"
+if [ -n "${PRODUCT_BASEURL}" ]; then
+  export RELEASE_VERSION="-${PACKAGE_VERSION:?required for the non-public storage}.el7"
+else
+  export RELEASE_VERSION="${PACKAGE_VERSION:+-${PACKAGE_VERSION}}"
+fi
 
 read -r -a TARGETS <<< "${IMAGES}"
 
