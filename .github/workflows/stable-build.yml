@@ -52,7 +52,7 @@ jobs:
     name: "Check 4testing images"
     runs-on: ubuntu-latest
     outputs:
-      images: ${{ steps.set.outputs.images }}
+      images: ${{ steps.check.outputs.images }}
       version: ${{ steps.set.outputs.version }}
     steps:
       - name: Checkout code
@@ -101,11 +101,16 @@ jobs:
       # Before any release tag is pushed: a missing image or platform, or a taken
       # release tag must not leave the release half published
       - name: Check source images
+        id: check
         env:
           SOURCE_TAG: ${{ inputs.tag }}
           IMAGES: ${{ steps.set.outputs.images }}
           RELEASE_TAG: ${{ steps.set.outputs.version }}-${{ inputs.release_number }}
-        run: bash .github/scripts/check-images.sh "${SOURCE_TAG}" "${IMAGES}" "${RELEASE_TAG}"
+        run: |
+          set -euo pipefail
+
+          CHECKED="$(bash .github/scripts/check-images.sh "${SOURCE_TAG}" "${IMAGES}" "${RELEASE_TAG}")"
+          echo "images=${CHECKED}" >> "${GITHUB_OUTPUT}"
 
   release:
     name: "Release image: ${{ matrix.image.repo }}"
@@ -128,14 +133,15 @@ jobs:
       - name: Copy image from 4testing
         env:
           REPO: ${{ matrix.image.repo }}
-          SOURCE_TAG: ${{ inputs.tag }}
+          DIGEST: ${{ matrix.image.digest }}
           VERSION: ${{ needs.setup.outputs.version }}
           RELEASE_NUMBER: ${{ inputs.release_number }}
           LATEST: ${{ inputs.latest }}
         run: |
           set -euo pipefail
 
-          SOURCE_IMAGE="${COMPANY_NAME}/4testing-${REPO}:${SOURCE_TAG}"
+          # The checked image, even if the 4testing tag was moved since then
+          SOURCE_IMAGE="${COMPANY_NAME}/4testing-${REPO}@${DIGEST:?}"
           RELEASE_IMAGE="${COMPANY_NAME}/${REPO}"
 
           PUSH_TAGS=(--tag "${RELEASE_IMAGE}:${VERSION}-${RELEASE_NUMBER}")
