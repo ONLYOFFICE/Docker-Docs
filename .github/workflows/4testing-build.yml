@@ -1,0 +1,314 @@
+### This workflow builds the images and pushes them to the 4testing repositories ###
+name: 4testing multiarch-build
+run-name: >-
+  Build #${{ inputs.build }} [
+  ${{ inputs.amd64 && 'AMD64' || '-' }}
+  ${{ inputs.arm64 && 'ARM64' || '-' }}
+  ] [
+  ${{ inputs.enterprise && 'EE' || '-' }}
+  ${{ inputs.developer && 'DE' || '-' }}
+  ${{ inputs.utils && 'UTILS' || '-' }}
+  ${{ inputs.balancer && 'BALANCER' || '-' }}
+  ]
+
+on:
+  workflow_dispatch:
+    inputs:
+      build:
+        description: 'Build number (ex. 45)'
+        type: string
+        required: true
+      amd64:
+        type: boolean
+        description: 'Build AMD64'
+        default: true
+      arm64:
+        type: boolean
+        description: 'Build ARM64'
+        default: true
+      enterprise:
+        type: boolean
+        description: 'Build Enterprise Edition'
+        default: true
+      developer:
+        type: boolean
+        description: 'Build Developer Edition'
+        default: true
+      utils:
+        type: boolean
+        description: 'Build Utils and Example'
+        default: true
+      balancer:
+        type: boolean
+        description: 'Build Balancer'
+        default: true
+
+env:
+  COMPANY_NAME: "onlyoffice"
+
+# Jobs that need more grant it in their own permissions block.
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    name: "Prepare build"
+    runs-on: ubuntu-latest
+    outputs:
+      builds: ${{ steps.matrix.outputs.builds }}
+      images: ${{ steps.matrix.outputs.images }}
+      platforms: ${{ steps.matrix.outputs.platforms }}
+      version: ${{ steps.matrix.outputs.version }}
+      ds_hash: ${{ steps.matrix.outputs.ds_hash }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Create build matrices
+        id: matrix
+        env:
+          BRANCH_NAME: ${{ github.ref_name }}
+          BUILD_NUMBER: ${{ inputs.build }}
+          AMD64: ${{ inputs.amd64 }}
+          ARM64: ${{ inputs.arm64 }}
+          ENTERPRISE: ${{ inputs.enterprise }}
+          DEVELOPER: ${{ inputs.developer }}
+          UTILS: ${{ inputs.utils }}
+          BALANCER: ${{ inputs.balancer }}
+        run: |
+          set -euo pipefail
+
+          case "${BRANCH_NAME}" in
+            develop)              PRODUCT_VERSION=99.99.99 ;;
+            hotfix/v*|release/v*) PRODUCT_VERSION="${BRANCH_NAME#*/v}" ;;
+            *)
+              echo "Wrong branch: ${BRANCH_NAME}. Use develop, hotfix/v* or release/v*" >&2
+              exit 1
+              ;;
+          esac
+
+          # Image tag and package version at once, e.g. 10.0.5-55
+          VERSION="${PRODUCT_VERSION}-${BUILD_NUMBER}"
+          if ! [[ "${VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+-[0-9]+$ ]]; then
+            echo "Wrong version: ${VERSION}" >&2
+            exit 1
+          fi
+
+          PLATFORMS=()
+          [ "${AMD64}" != true ] || PLATFORMS+=(amd64)
+          [ "${ARM64}" != true ] || PLATFORMS+=(arm64)
+          if [ "${#PLATFORMS[@]}" -eq 0 ]; then
+            echo "None of the platforms are selected" >&2
+            exit 1
+          fi
+
+          GROUPS_LIST=()
+          [ "${ENTERPRISE}" != true ] || GROUPS_LIST+=(ee)
+          [ "${DEVELOPER}" != true ] || GROUPS_LIST+=(de)
+          [ "${UTILS}" != true ] || GROUPS_LIST+=(utils)
+          [ "${BALANCER}" != true ] || GROUPS_LIST+=(balancer)
+          IMAGES="$(bash .github/scripts/image-matrix.sh "${GROUPS_LIST[@]}")"
+
+          # Images of one group share the build stages, so they are built in one job
+          BUILDS="$(jq -c '
+            group_by(.group)
+            | map({
+                group: .[0].group,
+                edition: .[0].edition,
+                targets: (map(.target) | join(" "))
+              })
+          ' <<< "${IMAGES}")"
+
+          # One hash for all images and platforms: it is a part of the static file URLs
+          DS_HASH="$(date +'%Y.%m.%d-%H%M' | tr -d '\n' | md5sum | awk '{print $1}')"
+
+          {
+            echo "builds=${BUILDS}"
+            echo "images=${IMAGES}"
+            echo "platforms=$(jq -nc '$ARGS.positional' --args "${PLATFORMS[@]}")"
+            echo "version=${VERSION}"
+            echo "ds_hash=${DS_HASH}"
+          } | tee -a "${GITHUB_OUTPUT}"
+
+  build:
+    name: "Build ${{ matrix.build.group }}:${{ matrix.platform }}"
+    runs-on: ${{ (matrix.platform == 'arm64') && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
+    needs: prepare
+    strategy:
+      fail-fast: false
+      matrix:
+        build: ${{ fromJSON(needs.prepare.outputs.builds) }}
+        platform: ${{ fromJSON(needs.prepare.outputs.platforms) }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+
+      - name: Login to Docker Hub
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+        with:
+          username: ${{ secrets.DOCKER_HUB_USERNAME }}
+          password: ${{ secrets.DOCKER_HUB_ACCESS_TOKEN }}
+
+      - name: Build 4testing
+        env:
+          IMAGES: ${{ matrix.build.targets }}
+          PRODUCT_EDITION: ${{ matrix.build.edition }}
+          PACKAGE_VERSION: ${{ needs.prepare.outputs.version }}
+          PREFIX_NAME: 4testing-
+          TAG: ${{ needs.prepare.outputs.version }}-${{ matrix.platform }}
+          PLATFORM: linux/${{ matrix.platform }}
+          DS_VERSION_HASH: ${{ needs.prepare.outputs.ds_hash }}
+          PRODUCT_BASEURL: ${{ secrets.PRODUCT_BASEURL_RC }}
+        run: |
+          set -euo pipefail
+
+          # Without it the script would silently take the public package
+          : "${PRODUCT_BASEURL:?PRODUCT_BASEURL_RC secret is not set}"
+
+          # The script is meant for secure-rebuild too: change the build command in it
+          bash .github/scripts/build-image.sh
+
+          mkdir -p digests
+          jq -e '
+            with_entries(select(.value | type == "object" and has("containerimage.digest")))
+            | map_values(."containerimage.digest")
+            | select(length > 0)
+          ' metadata.json | tee "digests/${{ matrix.build.group }}-${{ matrix.platform }}.json"
+
+      # Uploaded only after a successful build: make-images skips platforms without digests
+      - name: Upload image digests
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: digests-${{ matrix.build.group }}-${{ matrix.platform }}
+          path: digests
+          overwrite: true
+
+  make-images:
+    name: "Make image ${{ matrix.image.repo }}"
+    runs-on: ubuntu-latest
+    needs: [prepare, build]
+    # A failed platform or group must not block the images that were built
+    if: ${{ !cancelled() && needs.prepare.result == 'success' }}
+    permissions:
+      id-token: write
+      contents: read
+      attestations: write
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ${{ fromJSON(needs.prepare.outputs.images) }}
+    env:
+      REPO: onlyoffice/4testing-${{ matrix.image.repo }}
+      VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      # merge-multiple keeps the layout flat for any number of artifacts
+      - name: Download image digests
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: digests-${{ matrix.image.group }}-*
+          merge-multiple: true
+          path: digests
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+
+      - name: Login to Docker Hub
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+        with:
+          username: ${{ secrets.DOCKER_HUB_USERNAME }}
+          password: ${{ secrets.DOCKER_HUB_ACCESS_TOKEN }}
+
+      - name: Make multi-arch image
+        id: manifest
+        env:
+          GROUP: ${{ matrix.image.group }}
+          TARGET: ${{ matrix.image.target }}
+          PLATFORMS: ${{ join(fromJSON(needs.prepare.outputs.platforms), ' ') }}
+          BRANCH_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+
+          SOURCES=()
+          PLATFORM_TAGS=()
+          for platform in ${PLATFORMS}; do
+            file="digests/${GROUP}-${platform}.json"
+            if [ ! -f "${file}" ]; then
+              echo "::warning::${REPO}:${VERSION} is published without ${platform}: its build failed"
+              continue
+            fi
+            digest="$(jq -er --arg target "${TARGET}" '.[$target]' "${file}")"
+            SOURCES+=("${REPO}@${digest}")
+            PLATFORM_TAGS+=("${VERSION}-${platform}")
+          done
+
+          if [ "${#SOURCES[@]}" -eq 0 ]; then
+            echo "No platform image was built for ${REPO}" >&2
+            exit 1
+          fi
+
+          PUSH_TAGS=(--tag "${REPO}:${VERSION}")
+          if [ "${BRANCH_NAME}" = develop ]; then
+            PUSH_TAGS+=(--tag "${REPO}:latest")
+          fi
+
+          for attempt in 1 2 3 4 5 6; do
+            if docker buildx imagetools create "${PUSH_TAGS[@]}" "${SOURCES[@]}" &&
+               INDEX_DIGEST="$(docker buildx imagetools inspect "${REPO}:${VERSION}" --format '{{json .Manifest}}' | jq -r .digest)" &&
+               [[ "${INDEX_DIGEST}" == sha256:* ]]; then
+              echo "index_digest=${INDEX_DIGEST}" >> "${GITHUB_OUTPUT}"
+              echo "platform_tags=${PLATFORM_TAGS[*]}" >> "${GITHUB_OUTPUT}"
+              echo "Published ${REPO}:${VERSION} (${INDEX_DIGEST})"
+              exit 0
+            fi
+            echo "Attempt ${attempt} failed" >&2
+            [ "${attempt}" -eq 6 ] || sleep 10
+          done
+          exit 1
+
+      - name: Attest build provenance for multi-arch index
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-name: docker.io/${{ env.REPO }}
+          subject-digest: ${{ steps.manifest.outputs.index_digest }}
+          push-to-registry: true
+          create-storage-record: false
+
+      # The multi-arch image refers to the platform images by digest and stays intact
+      - name: Cleanup platform-specific tags
+        if: ${{ !cancelled() && steps.manifest.outputs.index_digest != '' }}
+        env:
+          PLATFORM_TAGS: ${{ steps.manifest.outputs.platform_tags }}
+          DOCKER_PAT_USERNAME: ${{ secrets.DOCKERHUB_USERNAME_PAT }}
+          DOCKER_PAT_ACCESS_TOKEN: ${{ secrets.DOCKERHUB_TOKEN_PAT }}
+        run: |
+          set -euo pipefail
+
+          if [ -z "${DOCKER_PAT_USERNAME}" ] || [ -z "${DOCKER_PAT_ACCESS_TOKEN}" ]; then
+            echo "::warning::DOCKERHUB_USERNAME_PAT or DOCKERHUB_TOKEN_PAT is not set, tags are left in ${REPO}: ${PLATFORM_TAGS}"
+            exit 0
+          fi
+
+          TOKEN="$(jq -n '{username: env.DOCKER_PAT_USERNAME, password: env.DOCKER_PAT_ACCESS_TOKEN}' \
+            | curl -s -X POST "https://hub.docker.com/v2/users/login" \
+                -H "Content-Type: application/json" --data @- \
+            | jq -r '.token // empty')"
+
+          if [ -z "${TOKEN}" ]; then
+            echo "Failed to get Docker Hub token" >&2
+            exit 1
+          fi
+          echo "::add-mask::${TOKEN}"
+
+          for tag in ${PLATFORM_TAGS}; do
+            HTTP_STATUS="$(curl -s -o /dev/null -w "%{http_code}" -X DELETE \
+              -H "Authorization: JWT ${TOKEN}" \
+              "https://hub.docker.com/v2/repositories/${REPO}/tags/${tag}/")"
+            if [ "${HTTP_STATUS}" = 204 ]; then
+              echo "Deleted ${REPO}:${tag}"
+            else
+              echo "::warning::Status ${HTTP_STATUS} when deleting ${REPO}:${tag}"
+            fi
+          done

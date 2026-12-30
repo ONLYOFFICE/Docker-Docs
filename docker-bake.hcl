@@ -31,16 +31,18 @@ variable "REGISTRY" {
     default = "docker.io"
 }
 
-variable "PRODUCT_BASEURL" {
-    default = "https://download.onlyoffice.com/install/documentserver/linux/onlyoffice-documentserver"
-}
-
 variable "RELEASE_VERSION" {
     default = ""
 }
 
 variable "PLATFORM" {
     default = ""
+}
+
+# The package base URL is a secret read from the PRODUCT_BASEURL environment variable,
+# so it is not recorded in the provenance. The public URL is used when it is empty.
+variable "PACKAGE_SECRET" {
+    default = ["id=product_baseurl,env=PRODUCT_BASEURL"]
 }
 
 group "apps" {
@@ -53,10 +55,10 @@ target "example" {
     tags = equal("docker.io",REGISTRY) ? ["${REGISTRY}/${COMPANY_NAME}/${PREFIX_NAME}docs-example:${TAG}"] : [
                                           "${REGISTRY}/docs-example:${TAG}" ]
     platforms = ["${PLATFORM}"]
+    secret = PACKAGE_SECRET
     args = {
         "PRODUCT_EDITION": "${PRODUCT_EDITION}"
         "DS_VERSION_HASH": "${DS_VERSION_HASH}"
-        "PRODUCT_BASEURL": "${PRODUCT_BASEURL}"
         "RELEASE_VERSION": "${RELEASE_VERSION}"
     }
 }
@@ -67,10 +69,10 @@ target "docs" {
     tags = equal("docker.io",REGISTRY) ? ["${REGISTRY}/${COMPANY_NAME}/${PREFIX_NAME}docs-cluster${PRODUCT_EDITION}:${TAG}"] : [
                                           "${REGISTRY}/docs-cluster${PRODUCT_EDITION}:${TAG}" ]
     platforms = ["${PLATFORM}"]
+    secret = PACKAGE_SECRET
     args = {
         "PRODUCT_EDITION": "${PRODUCT_EDITION}"
         "DS_VERSION_HASH": "${DS_VERSION_HASH}"
-        "PRODUCT_BASEURL": "${PRODUCT_BASEURL}"
         "RELEASE_VERSION": "${RELEASE_VERSION}"
     }
 }
@@ -81,9 +83,9 @@ target "adminpanel" {
     tags = equal("docker.io",REGISTRY) ? ["${REGISTRY}/${COMPANY_NAME}/${PREFIX_NAME}docs-adminpanel${PRODUCT_EDITION}:${TAG}"] : [
                                           "${REGISTRY}/docs-adminpanel${PRODUCT_EDITION}:${TAG}" ]
     platforms = ["${PLATFORM}"]
+    secret = PACKAGE_SECRET
     args = {
         "PRODUCT_EDITION": "${PRODUCT_EDITION}"
-        "PRODUCT_BASEURL": "${PRODUCT_BASEURL}"
         "RELEASE_VERSION": "${RELEASE_VERSION}"
         "DS_VERSION_HASH": "${DS_VERSION_HASH}"
     }
@@ -95,10 +97,10 @@ target "proxy" {
     tags = equal("docker.io",REGISTRY) ? ["${REGISTRY}/${COMPANY_NAME}/${PREFIX_NAME}docs-proxy${PRODUCT_EDITION}:${TAG}"] : [
                                           "${REGISTRY}/docs-proxy${PRODUCT_EDITION}:${TAG}" ]
     platforms = ["${PLATFORM}"]
+    secret = PACKAGE_SECRET
     args = {
         "PRODUCT_EDITION": "${PRODUCT_EDITION}"
         "DS_VERSION_HASH": "${DS_VERSION_HASH}"
-        "PRODUCT_BASEURL": "${PRODUCT_BASEURL}"
         "RELEASE_VERSION": "${RELEASE_VERSION}"
     }
 }
@@ -109,10 +111,10 @@ target "converter" {
     tags = equal("docker.io",REGISTRY) ? ["${REGISTRY}/${COMPANY_NAME}/${PREFIX_NAME}docs-converter${PRODUCT_EDITION}:${TAG}"] : [
                                           "${REGISTRY}/docs-converter${PRODUCT_EDITION}:${TAG}" ]
     platforms = ["${PLATFORM}"]
+    secret = PACKAGE_SECRET
     args = {
         "PRODUCT_EDITION": "${PRODUCT_EDITION}"
         "DS_VERSION_HASH": "${DS_VERSION_HASH}"
-        "PRODUCT_BASEURL": "${PRODUCT_BASEURL}"
         "RELEASE_VERSION": "${RELEASE_VERSION}"
     }
 }
@@ -123,10 +125,10 @@ target "docservice" {
     tags = equal("docker.io",REGISTRY) ? ["${REGISTRY}/${COMPANY_NAME}/${PREFIX_NAME}docs-docservice${PRODUCT_EDITION}:${TAG}"] : [
                                           "${REGISTRY}/docs-docservice${PRODUCT_EDITION}:${TAG}" ]
     platforms = ["${PLATFORM}"]
+    secret = PACKAGE_SECRET
     args = {
         "PRODUCT_EDITION": "${PRODUCT_EDITION}"
         "DS_VERSION_HASH": "${DS_VERSION_HASH}"
-        "PRODUCT_BASEURL": "${PRODUCT_BASEURL}"
         "RELEASE_VERSION": "${RELEASE_VERSION}"
     }
 }
@@ -137,17 +139,17 @@ target "utils" {
     tags = equal("docker.io",REGISTRY) ? ["${REGISTRY}/${COMPANY_NAME}/${PREFIX_NAME}docs-utils:${TAG}"] : [
                                           "${REGISTRY}/docs-utils:${TAG}" ]
     platforms = ["${PLATFORM}"]
+    secret = PACKAGE_SECRET
     args = {
         "PRODUCT_EDITION": "${UTILS_EDITION}"
         "DS_VERSION_HASH": "${DS_VERSION_HASH}"
-        "PRODUCT_BASEURL": "${PRODUCT_BASEURL}"
         "RELEASE_VERSION": "${RELEASE_VERSION}"
     }
 }
 
 target "balancer" {
     target = "balancer"
-    dockerfile = "${DOCKERFILE}"
+    dockerfile = "Dockerfile.balancer"
     tags = equal("docker.io",REGISTRY) ? ["${REGISTRY}/${COMPANY_NAME}/${PREFIX_NAME}docs-balancer:${TAG}"] : [
                                           "${REGISTRY}/docs-balancer:${TAG}" ]
     platforms = ["${PLATFORM}"]

@@ -52,6 +52,15 @@ curl http://localhost/healthcheck  # Should return "true"
 ./tests/test.sh
 ```
 
+## CI Builds
+
+- `.github/workflows/4testing-build.yml` — builds from the non-public package storage and pushes `onlyoffice/4testing-docs-*:<version>-<build>`. The version comes from the branch (`hotfix/v*`, `release/v*`; `develop` is 99.99.99)
+- `.github/workflows/stable-build.yml` — releases by copying the 4testing images with `imagetools`, nothing is rebuilt; all sources must have both amd64 and arm64
+- `.github/workflows/build.yaml` — the previous all-in-one build, any branch and tag
+- `.github/scripts/build-image.sh` — the build command, meant to be shared with secure-rebuild; its variables are a contract
+- `.github/scripts/image-matrix.sh` — the only list of images in each group
+- A non-public package URL is passed as the `product_baseurl` build secret (bake reads it from `PRODUCT_BASEURL`), never as a build argument: arguments are recorded in the provenance, which gets published with the release
+
 ## Key Patterns
 
 - Multi-stage Dockerfile with build targets for services, base/intermediate stages, and databases

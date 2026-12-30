@@ -1,0 +1,157 @@
+### This workflow releases the images: it copies them from the 4testing repositories, nothing is built ###
+name: Multi-arch build stable
+run-name: >-
+  ${{ inputs.tag }} (${{ inputs.release_number }}) —
+  ${{ inputs.docs && 'EE DE' || '' }}
+  ${{ inputs.utils && 'UTILS' || '' }}
+  ${{ inputs.balancer && 'BALANCER' || '' }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '4testing tag to release (ex. 10.0.5-55)'
+        type: string
+        required: true
+      release_number:
+        description: 'Sequence number of the release (ex. x.x.x-<number>)'
+        type: string
+        required: true
+        default: '1'
+      latest:
+        description: 'Push latest and short tags (ex. 10.0.5 and 10.0)?'
+        type: boolean
+        default: false
+      docs:
+        type: boolean
+        description: 'Release Docs (-ee and -de)'
+        default: true
+      utils:
+        type: boolean
+        description: 'Release Utils and Example'
+        default: true
+      balancer:
+        type: boolean
+        description: 'Release Balancer'
+        default: true
+
+# To be shared with secure-rebuild: a release and a rebuild must not run at the same
+# time, otherwise the rebuild could move the tags back to an older release.
+concurrency:
+  group: docs-publish
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  COMPANY_NAME: "onlyoffice"
+
+jobs:
+  setup:
+    name: "Check 4testing images"
+    runs-on: ubuntu-latest
+    outputs:
+      images: ${{ steps.set.outputs.images }}
+      version: ${{ steps.set.outputs.version }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Create images matrix
+        id: set
+        env:
+          SOURCE_TAG: ${{ inputs.tag }}
+          RELEASE_NUMBER: ${{ inputs.release_number }}
+          DOCS: ${{ inputs.docs }}
+          UTILS: ${{ inputs.utils }}
+          BALANCER: ${{ inputs.balancer }}
+        run: |
+          set -euo pipefail
+
+          if ! [[ "${SOURCE_TAG}" =~ ^[0-9]+\.[0-9]+\.[0-9]+-[0-9]+$ ]]; then
+            echo "Wrong tag: ${SOURCE_TAG}, expected x.x.x-<build>" >&2
+            exit 1
+          fi
+          if ! [[ "${RELEASE_NUMBER}" =~ ^[0-9]+$ ]]; then
+            echo "Wrong release number: ${RELEASE_NUMBER}" >&2
+            exit 1
+          fi
+
+          GROUPS_LIST=()
+          [ "${DOCS}" != true ] || GROUPS_LIST+=(ee de)
+          [ "${UTILS}" != true ] || GROUPS_LIST+=(utils)
+          [ "${BALANCER}" != true ] || GROUPS_LIST+=(balancer)
+          IMAGES="$(bash .github/scripts/image-matrix.sh "${GROUPS_LIST[@]}")"
+
+          {
+            echo "images=${IMAGES}"
+            echo "version=${SOURCE_TAG%-*}"
+          } | tee -a "${GITHUB_OUTPUT}"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+
+      - name: Login to Docker Hub
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+        with:
+          username: ${{ secrets.DOCKER_HUB_USERNAME }}
+          password: ${{ secrets.DOCKER_HUB_ACCESS_TOKEN }}
+
+      # Before any release tag is pushed: a missing image or platform must not
+      # leave the release half published
+      - name: Check source images
+        env:
+          SOURCE_TAG: ${{ inputs.tag }}
+          IMAGES: ${{ steps.set.outputs.images }}
+        run: bash .github/scripts/check-images.sh "${SOURCE_TAG}" "${IMAGES}"
+
+  release:
+    name: "Release image: ${{ matrix.image.repo }}"
+    runs-on: ubuntu-latest
+    needs: setup
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ${{ fromJSON(needs.setup.outputs.images) }}
+    steps:
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+
+      - name: Login to Docker Hub
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+        with:
+          username: ${{ secrets.DOCKER_HUB_USERNAME }}
+          password: ${{ secrets.DOCKER_HUB_ACCESS_TOKEN }}
+
+      - name: Copy image from 4testing
+        env:
+          REPO: ${{ matrix.image.repo }}
+          SOURCE_TAG: ${{ inputs.tag }}
+          VERSION: ${{ needs.setup.outputs.version }}
+          RELEASE_NUMBER: ${{ inputs.release_number }}
+          LATEST: ${{ inputs.latest }}
+        run: |
+          set -euo pipefail
+
+          SOURCE_IMAGE="${COMPANY_NAME}/4testing-${REPO}:${SOURCE_TAG}"
+          RELEASE_IMAGE="${COMPANY_NAME}/${REPO}"
+
+          PUSH_TAGS=(--tag "${RELEASE_IMAGE}:${VERSION}-${RELEASE_NUMBER}")
+          if [ "${LATEST}" = true ]; then
+            PUSH_TAGS+=(
+              --tag "${RELEASE_IMAGE}:${VERSION}"
+              --tag "${RELEASE_IMAGE}:${VERSION%.*}"
+              --tag "${RELEASE_IMAGE}:latest"
+            )
+          fi
+
+          for attempt in 1 2 3; do
+            if timeout 10m docker buildx imagetools create "${PUSH_TAGS[@]}" "${SOURCE_IMAGE}"; then
+              docker buildx imagetools inspect "${RELEASE_IMAGE}:${VERSION}-${RELEASE_NUMBER}"
+              exit 0
+            fi
+            echo "Attempt ${attempt} failed" >&2
+            [ "${attempt}" -eq 3 ] || sleep 60
+          done
+          exit 1

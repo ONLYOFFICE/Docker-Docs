@@ -59,7 +59,13 @@ ARG PRODUCT_URL=${PRODUCT_BASEURL}${PRODUCT_EDITION}${RELEASE_VERSION}.${TARGETA
 ENV TARGETARCH=$TARGETARCH \
     DS_VERSION_HASH=$DS_VERSION_HASH
 WORKDIR /ds
-RUN dnf -y install https://download.onlyoffice.com/install/misc/linux/msttcore-fonts-installer-2.6-1.noarch.rpm && \
+# A non-public base URL comes as the product_baseurl build secret, which stays out of the image history and provenance.
+RUN --mount=type=secret,id=product_baseurl \
+    PRODUCT_BASEURL_SECRET=$(cat /run/secrets/product_baseurl 2>/dev/null || true) && \
+    if [ -n "$PRODUCT_BASEURL_SECRET" ]; then \
+        PRODUCT_URL="${PRODUCT_BASEURL_SECRET}${PRODUCT_EDITION}${RELEASE_VERSION}.${TARGETARCH}.rpm"; \
+    fi && \
+    dnf -y install https://download.onlyoffice.com/install/misc/linux/msttcore-fonts-installer-2.6-1.noarch.rpm && \
     PRODUCT_URL=$(echo $PRODUCT_URL | sed "s/"$TARGETARCH"/"$(uname -m)"/g") && \
     PACKAGE_NAME=$(basename "$PRODUCT_URL") && \
     wget $PRODUCT_URL && \
